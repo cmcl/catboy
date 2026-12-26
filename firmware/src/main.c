@@ -1,7 +1,7 @@
 // Game Boy (DMG) emulator for the CatBoy handheld.
 //
 // Peanut-GB runs the game into the middle 160 columns of a 230-column frame
-// (widescreen.c fills the 35 columns either side from Pokemon Red/Blue's map;
+// (widescreen.c fills 35 columns each side for Pokemon Red, Blue and Yellow;
 // other games, and other screens, leave them white).  The frame is scaled by
 // 332/144 to 530 x 332, square pixels, leaving a 2-3 px border round the
 // screen (the case's window edge may cover it); a GB pixel is 2 or 3 dots.

@@ -23,7 +23,7 @@ typedef struct {
     uint8_t grey_style;          // index into GREY_LEVELS
     uint8_t show_battery;
     uint8_t speed;               // index into SPEEDS (0 = 1x)
-    uint8_t wide;                // widescreen (Pokemon Red/Blue) on
+    uint8_t wide;                // widescreen (Pokemon Red/Blue/Yellow) on
     uint8_t volume;              // 0 (off) .. AUDIO_VOL_MAX
     uint16_t lcd_10khz;          // display SPI clock in 10 kHz (set in the board test); 0 = default
 } settings_t;

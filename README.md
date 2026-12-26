@@ -23,8 +23,8 @@ from code in this repo.
 
 * 🎮 **Game Boy (DMG) emulation** at full speed (Peanut-GB core), with
   ordered-dither greys in four styles
-* 🌄 **Widescreen Pokémon Red/Blue**: 35 extra columns each side, drawn from
-  the game's own map data, NPCs included
+* 🌄 **Widescreen Pokémon Red, Blue and Yellow** (English releases) with
+  35 extra columns on each side drawn from the game's map, NPCs included
 * 🔊 **Sound** through a little 20 mm speaker, with a volume slider
   (SELECT + Up/Down)
 * 💾 **Saves** written to flash, a settings menu (hold HOME) and 2× / max

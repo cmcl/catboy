@@ -34,12 +34,18 @@ The sprites and recorded samples stay in flash in the combined build.
   rounded to follow the case window (1.5 mm = 11.8 dots); each Game Boy
   pixel becomes 2 or 3 dots. The four shades are a 4 × 4 dither on the
   screen grid; the grey style sets how many of every 16 dots are black.
-* **Widescreen (Pokémon Red/Blue):** the 35 columns on each side show more
-  of the overworld, drawn from the game's own memory (`src/widescreen.c`,
-  with addresses from the pret/pokered disassembly). The game keeps its
-  map as 32 px blocks, with a 3-block margin from the neighbouring maps;
-  the side columns are looked up block → tile (the tileset in ROM) →
-  graphics (already in video memory) → palette. Each frame, every visible
+* **Widescreen** adds 35 columns of scenery on each side of the overworld
+  in English Pokémon Red, Blue and Yellow. Hold HOME and
+  select **Widescreen** to toggle it. At startup, `src/widescreen.c`
+  selects the memory layout by cartridge title. In
+  [Yellow](https://raw.githubusercontent.com/pret/pokeyellow/symbols/pokeyellow.sym),
+  15 fields sit one byte earlier than in
+  [Red](https://raw.githubusercontent.com/pret/pokered/symbols/pokered.sym) and
+  [Blue](https://raw.githubusercontent.com/pret/pokered/symbols/pokeblue.sym).
+  The map buffer, sprite tables and scroll copies in HRAM stay in place.
+  The game keeps its map as 32 px blocks with a 3-block margin from
+  neighbouring maps. For each extra column, the renderer looks up the
+  block, tile in ROM, graphics in video memory and palette. Every visible
   tile is checked against that prediction, using whichever of the
   background or window layer shows there. Text boxes and menus keep their
   size: beside each row a box spans edge to edge (dialog text), both
@@ -50,17 +56,17 @@ The sprites and recorded samples stay in flash in the combined build.
   mid-frame), and while the game has the LCD off (loading a map) the last
   frame stays up. Walking into a connected map, the game swaps in the new
   map's data mid-frame; for the frame or two that can't be predicted, the
-  previous sides are reused, moved with the scroll. The intro (Game Freak logo and the Gengar/Nidorino fight),
-  drawn letterboxed in a 160 x 80 band, is zoomed to the full width instead
-  (rows 22-122, about 3.3 dots per pixel, scaled straight to the panel).
-  Battle transitions (the
-  flashes and the black wipe) run across the whole width. Full-screen
-  menus, battles
-  and other non-map screens get white sides; so do other games. People
-  and objects outside the original view (which the game stops drawing)
-  are drawn from the game's object table, standing and facing the way
-  they last faced, wherever no box covers them; sprites reaching past the
-  edge of the original screen are completed in the side columns.
+  previous sides are reused, moved with the scroll. Letterboxed intro
+  scenes zoom to the full width (rows 22–122, about 3.3 dots per pixel).
+  Battle transitions flash and wipe across the whole width. Full-screen
+  menus, battles and other non-map screens get white sides, as do other
+  games. People and objects outside the original view (which the game
+  stops drawing) are drawn from the game's object table, standing and
+  facing the way they last faced, wherever no box covers them. Sprites
+  reaching past the edge are completed in the side columns.
+  Yellow [reserves sprite slot 15 for Pikachu](https://github.com/pret/pokeyellow/blob/master/ram/wram.asm#L81-L130).
+  The renderer uses the game's own sprite entries for the follower so
+  it stays hidden whenever the game hides it.
   The game shows sprites one frame behind the scroll, so while you walk
   NPCs would shake 2 px against the map; on the overworld the emulator
   holds the scroll back a frame to match (line 0 is redrawn at the held

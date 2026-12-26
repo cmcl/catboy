@@ -1,4 +1,4 @@
-// Widescreen for Pokemon Red / Blue: draws WS_EXT extra Game Boy pixels left
+// Widescreen for Pokemon Red / Blue / Yellow: draws WS_EXT extra pixels left
 // and right of the 160-pixel screen from the game's own map data, so more of
 // the overworld is visible without stretching.  The extra columns are white
 // wherever the game isn't showing the map (battles, full-screen menus).
@@ -14,7 +14,8 @@ struct gb_s;
 #define WS_EXT  35                       // extra GB pixels each side
 #define WS_W    (160 + 2 * WS_EXT)      // 230: width of a widened frame
 
-// is this ROM one we know the memory layout of?
+// Call once before the first frame to select the cartridge's RAM layout.
+// If this returns false, skip the widescreen callbacks.
 bool ws_supported(const uint8_t *rom, size_t rom_size);
 // call from the line callback for every line, with that line's pixels
 // (shade 0..3; line 0 may be redrawn): records the line's palettes, and at

@@ -1,4 +1,5 @@
-// How Pokemon Red/Blue draw the overworld (pret/pokered, home/overworld.asm):
+// How Pokemon Red, Blue and Yellow draw the overworld (pret/pokered and
+// pret/pokeyellow, home/overworld.asm):
 //
 // wOverworldMap holds the current map as 32x32-pixel blocks (4x4 tiles), with
 // a MAP_BORDER of 3 blocks round it filled from the connected maps.  The
@@ -58,30 +59,36 @@
 #define PEANUT_GB_HEADER_ONLY
 #include "peanut_gb.h"
 
-// pokered.sym (pret/pokered, Red and Blue share the WRAM layout)
+// English pokered.sym, pokeblue.sym and pokeyellow.sym. The map buffer,
+// sprite tables and HRAM scroll copies have the same addresses in all three.
 #define wOverworldMap                   0xC6E8
 #define wOverworldMapEnd                0xCBFC
-#define wIsInBattle                     0xD057
-#define wCurMap                         0xD35E
-#define wCurrentTileBlockMapViewPointer 0xD35F
-#define wYBlockCoord                    0xD363
-#define wXBlockCoord                    0xD364
-#define wCurMapHeight                   0xD368
-#define wCurMapWidth                    0xD369
-#define wMapBackgroundTile              0xD3AD
-#define wMapViewVRAMPointer             0xD526
-#define wTilesetBank                    0xD52B
-#define wTilesetBlocksPtr               0xD52C
 #define wSpriteStateData1               0xC100   // 16 objects x 16 bytes, 0 = player
 #define wSpriteStateData2               0xC200
-#define wUpdateSpritesEnabled           0xCFCB
-#define wNumSprites                     0xD4E1
-#define wToggleableObjectFlags          0xD5A6
-#define wToggleableObjectList           0xD5CE
 #define MAX_OBJECTS                     16
 #define hSCX                            0xAE     // hram_io index: the game's SCX/SCY copies
 #define hSCY                            0xAF
 #define MAP_BORDER                      3
+
+// Only these fields move one byte earlier in Yellow. The pointers stored
+// in them still refer to the original map buffer, VRAM and ROM addresses.
+static bool yellow;
+static inline uint16_t field_addr(uint16_t red_blue) { return yellow ? red_blue - 1 : red_blue; }
+#define wUpdateSpritesEnabled           field_addr(0xCFCB)
+#define wIsInBattle                     field_addr(0xD057)
+#define wCurMap                         field_addr(0xD35E)
+#define wCurrentTileBlockMapViewPointer field_addr(0xD35F)
+#define wYBlockCoord                    field_addr(0xD363)
+#define wXBlockCoord                    field_addr(0xD364)
+#define wCurMapHeight                   field_addr(0xD368)
+#define wCurMapWidth                    field_addr(0xD369)
+#define wMapBackgroundTile              field_addr(0xD3AD)
+#define wNumSprites                     field_addr(0xD4E1)
+#define wMapViewVRAMPointer             field_addr(0xD526)
+#define wTilesetBank                    field_addr(0xD52B)
+#define wTilesetBlocksPtr               field_addr(0xD52C)
+#define wToggleableObjectFlags          field_addr(0xD5A6)
+#define wToggleableObjectList           field_addr(0xD5CE)
 
 // I/O registers, as indices into gb->hram_io (0xFF00 + i); Peanut-GB only
 // defines these in its implementation part
@@ -132,9 +139,12 @@ static uint8_t wram8(struct gb_s *gb, uint16_t a) { return gb->wram[a - 0xC000];
 static uint16_t wram16(struct gb_s *gb, uint16_t a) { return (uint16_t)(wram8(gb, a) | wram8(gb, (uint16_t)(a + 1)) << 8); }
 
 bool ws_supported(const uint8_t *rom, size_t rom_size) {
-    if (rom_size < 0x150)
+    yellow = false;
+    if (!rom || rom_size < 0x150)
         return false;
-    return memcmp(rom + 0x134, "POKEMON RED", 11) == 0 || memcmp(rom + 0x134, "POKEMON BLUE", 12) == 0;
+    const uint8_t *title = rom + 0x134;
+    yellow = memcmp(title, "POKEMON YELLOW", 14) == 0;
+    return yellow || memcmp(title, "POKEMON RED", 11) == 0 || memcmp(title, "POKEMON BLUE", 12) == 0;
 }
 
 // VBlank (home/vblank.asm) sets rSCX/rSCY from hSCX/hSCY, copies
@@ -527,8 +537,11 @@ static void draw_objects(struct gb_s *gb, const view_t *v, uint8_t frame[][WS_W]
     // objects the OAM on screen doesn't show: hidden for being out of view,
     // not yet shown after coming into view, or behind a text box (draw_obj
     // only draws where the map shows, and only objects no box covers any of)
+    // Yellow reserves object 15 for the follower. Let the game's OAM
+    // entries below determine its pose and visibility, even at the edges.
     int num = wram8(gb, wNumSprites);
-    for (int n = MAX_OBJECTS - 1; n >= 1; n--) {
+    int last_npc = yellow ? MAX_OBJECTS - 2 : MAX_OBJECTS - 1;
+    for (int n = last_npc; n >= 1; n--) {
         const obj_t *o = &objs[n];
         if (n > num || !o->valid || !o->picture || o->slot == 0 || o->slot > 0xB ||
             object_toggled_off(gb, n))
@@ -666,7 +679,7 @@ bool ws_fill(struct gb_s *gb, const uint8_t *rom, size_t rom_size, uint8_t frame
 }
 
 // ------------------------------------------------------------------ letterbox
-// The intro (Game Freak logo, Gengar vs Nidorino) is drawn in a 160 x 80 band
+// Parts of the intro are drawn in a 160 x 80 band
 // with 32 black rows above and below.  While it's up the panel shows rows
 // WS_LB_ROW0.. scaled to the full width instead (the band plus a little of
 // each bar, so the shooting star still streaks in from the edge).  On when a
