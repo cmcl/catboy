@@ -117,6 +117,9 @@ static bool shown;                       // current (debounced) decision
 // palettes per line: games change them mid-frame (fades write rBGP from the
 // main loop), so each side row uses its own line's, like the centre
 static uint8_t line_bgp[144], line_obp0[144], line_obp1[144];
+// A raster effect can scroll just part of the background. Measure its
+// displacement from the camera after the sprite timing adjustment.
+static int8_t line_dx[144];
 static bool fresh;                       // line 0 drawn since the last ws_fill (LCD on)
 static int pending;                      // frames the opposite decision has held
 static uint8_t last[144][2 * WS_EXT];     // sides of the last frame drawn from the map
@@ -219,6 +222,7 @@ static void redraw_line0(struct gb_s *gb, uint8_t *px) {
 }
 
 static void line0(struct gb_s *gb, uint8_t *px) {
+    const snap_t prev = snap;
     uint8_t scx = gb->hram_io[REG_SCX], scy = gb->hram_io[REG_SCY];
     int dx = (int8_t)(scx - prev_scx), dy = (int8_t)(scy - prev_scy);
     held = false;
@@ -250,6 +254,14 @@ static void line0(struct gb_s *gb, uint8_t *px) {
     snap.view_ptr = wram16(gb, wCurrentTileBlockMapViewPointer);
     snap.vram_ptr = wram16(gb, wMapViewVRAMPointer);
     snap.blocks_ptr = wram16(gb, wTilesetBlocksPtr);
+    // Scripts can repurpose the VRAM column as a write cursor while
+    // sprites are suspended. A real camera step moves the map view too.
+    if (shown && wram8(gb, wUpdateSpritesEnabled) == 0xff &&
+        snap.map == prev.map && snap.view_ptr == prev.view_ptr &&
+        snap.xblk == prev.xblk && snap.yblk == prev.yblk &&
+        snap.scx == prev.scx && snap.scy == prev.scy &&
+        (snap.vram_ptr >> 5) == (prev.vram_ptr >> 5))
+        snap.vram_ptr = prev.vram_ptr;
 }
 
 void ws_line(struct gb_s *gb, int ly, uint8_t *px) {
@@ -258,6 +270,8 @@ void ws_line(struct gb_s *gb, int ly, uint8_t *px) {
         fresh = true;
     }
     if (ly >= 0 && ly < 144) {
+        bool window = (snap.lcdc & 0x20) && snap.wx <= 7 && ly >= snap.wy;
+        line_dx[ly] = window ? 0 : (int8_t)(gb->hram_io[REG_SCX] - snap.scx);
         line_bgp[ly] = gb->hram_io[REG_BGP];
         line_obp0[ly] = gb->hram_io[REG_OBP0];
         line_obp1[ly] = gb->hram_io[REG_OBP1];
@@ -307,8 +321,56 @@ static uint8_t visible_tile(struct gb_s *gb, int sx, int sy) {
         return gb->vram[winmap - 0x8000 + (wy & 31) * 32 + (wx & 31)];
     }
     uint16_t bgmap = (snap.lcdc & 0x08) ? 0x9C00 : 0x9800;
-    int bx = ((snap.scx + sx) >> 3) & 31, by = ((snap.scy + sy) >> 3) & 31;
+    int bx = ((snap.scx + line_dx[sy] + sx) >> 3) & 31, by = ((snap.scy + sy) >> 3) & 31;
     return gb->vram[bgmap - 0x8000 + by * 32 + bx];
+}
+
+// A split can scroll past the limits of the map. When a script streams
+// repeated tiles into the leading edge, extend that pattern in phase.
+// On a cut to a window filled with the same tile, let the last strip exit
+// the opposite side. Only the extra columns move after the cut.
+typedef struct {
+    uint8_t ticks, tile;
+    bool to_left;
+} scroll_end_t;
+static scroll_end_t scroll_end[144];
+#define EXIT_TICKS 3                         // frames per extra pixel after a cut
+_Static_assert(WS_EXT * EXIT_TICKS <= UINT8_MAX, "exit timer must fit in uint8_t");
+
+static void scroll_edges(struct gb_s *gb, int y) {
+    int dx = line_dx[y];
+    scroll_end_t *end = &scroll_end[y];
+    if (dx) {
+        end->ticks = 0;
+        int edge = dx > 0 ? 155 : 4, step = dx > 0 ? -8 : 8;
+        uint8_t t = visible_tile(gb, edge, y);
+        if (visible_tile(gb, edge + step, y) != t || visible_tile(gb, edge + 2 * step, y) != t)
+            return;
+        int x0 = snap.scx + dx + (dx > 0 ? 160 : -WS_EXT);
+        int incoming = dx > 0 ? WS_EXT : 0;
+        for (int x = 0; x < WS_EXT; x++)
+            last[y][incoming + x] = tile_shade(gb, t, x0 + x, snap.scy + y, y);
+        if (dx >= WS_EXT || dx <= -WS_EXT)
+            *end = (scroll_end_t){.ticks = WS_EXT * EXIT_TICKS, .tile = t, .to_left = dx > 0};
+        return;
+    }
+
+    int ticks = end->ticks;
+    end->ticks = 0;
+    if (!ticks || !(snap.lcdc & 0x20) || snap.wx != 7 || y < snap.wy)
+        return;
+    for (int x = 0; x < 160; x += 8)
+        if (visible_tile(gb, x, y) != end->tile)
+            return;
+    // Copy a shrinking strip from the previous frame. The newly exposed
+    // columns already contain the current frame's background.
+    end->ticks = ticks - 1;
+    int count = end->ticks / EXIT_TICKS;
+    int shift = ticks % EXIT_TICKS == 0;
+    if (end->to_left)
+        memcpy(last[y], out_last[y] + shift, count);
+    else
+        memcpy(last[y] + 2 * WS_EXT - count, out_last[y] + 2 * WS_EXT - count - shift, count);
 }
 
 // map-space pixel of the screen's top-left from the view pointers and scroll
@@ -351,7 +413,7 @@ static bool map_visible(struct gb_s *gb, const uint8_t *rom, size_t rom_size, vi
     for (int sy = 4; sy < 144; sy += 8)
         for (int sx = 4; sx < 160; sx += 8) {
             total++;
-            match += visible_tile(gb, sx, sy) == tile_at(v, v->ox + sx, v->oy + sy);
+            match += visible_tile(gb, sx, sy) == tile_at(v, v->ox + line_dx[sy] + sx, v->oy + sy);
         }
     ws_dbg_match = match;
     ws_dbg_total = total;
@@ -486,13 +548,14 @@ static void draw_obj(struct gb_s *gb, const view_t *v, uint8_t frame[][WS_W], co
             if (x < -WS_EXT || x >= 160 + WS_EXT)
                 continue;
             bool centre = x >= 0 && x < 160;
-            if (centre && (!whole || visible_tile(gb, x, y) != tile_at(v, v->ox + x, v->oy + y)))
+            int mx = v->ox + line_dx[y] + x;
+            if (centre && (!whole || visible_tile(gb, x, y) != tile_at(v, mx, v->oy + y)))
                 continue;
             int bit = (attr & 0x20) ? c : 7 - c;
             int ci = ((row[1] >> bit) & 1) << 1 | ((row[0] >> bit) & 1);
             if (!ci)
                 continue;
-            if ((attr & 0x80) && tile_ci(gb, tile_at(v, v->ox + x, v->oy + y), v->ox + x, v->oy + y))
+            if ((attr & 0x80) && tile_ci(gb, tile_at(v, mx, v->oy + y), mx, v->oy + y))
                 continue;                // behind the grass
             uint8_t pal = (attr & 0x10) ? line_obp1[y] : line_obp0[y];
             frame[y][WS_EXT + x] = (uint8_t)((pal >> (2 * ci)) & 3);
@@ -509,7 +572,7 @@ static bool object_clear(struct gb_s *gb, const view_t *v, const bool *white_row
         if (white_row[y >> 3])
             return false;
         for (int x = sx; x < sx + 16; x++)
-            if (x >= 0 && x < 160 && visible_tile(gb, x, y) != tile_at(v, v->ox + x, v->oy + y))
+            if (x >= 0 && x < 160 && visible_tile(gb, x, y) != tile_at(v, v->ox + line_dx[y] + x, v->oy + y))
                 return false;
     }
     return true;
@@ -595,6 +658,10 @@ bool ws_fill(struct gb_s *gb, const uint8_t *rom, size_t rom_size, uint8_t frame
         pending = 0;
     }
     bool map_changed = wram8(gb, wCurMap) != snap.map || snap.map != prev_map;
+    bool script = shown && want && !map_changed && transition == TR_NONE &&
+                  wram8(gb, wUpdateSpritesEnabled) == 0xff;
+    if (!script)
+        memset(scroll_end, 0, sizeof scroll_end);
     prev_map = snap.map;
     if (map_changed)
         settle = SETTLE_FRAMES;
@@ -615,6 +682,10 @@ bool ws_fill(struct gb_s *gb, const uint8_t *rom, size_t rom_size, uint8_t frame
         }
         return shown;
     }
+    // The map data has been reused for battle graphics. Discard its
+    // cached sides immediately when the closing black screen lifts.
+    if (!want && transition == TR_DONE)
+        shown = false;
     if (want != shown) {
         if (++pending >= HOLD_FRAMES) {
             shown = want;
@@ -623,12 +694,20 @@ bool ws_fill(struct gb_s *gb, const uint8_t *rom, size_t rom_size, uint8_t frame
     } else {
         pending = 0;
     }
-    if (shown && want) {
+    if (shown && want && transition == TR_BLACK) {
+        // The game can reveal the battle partway down the frame.
+        // Follow background colour zero on each line during that handoff.
+        for (int y = 0; y < 144; y++)
+            memset(last[y], line_bgp[y] & 3, 2 * WS_EXT);
+    } else if (shown && want) {
         for (int y = 0; y < 144; y++) {
+            int ox = v.ox + line_dx[y];
             for (int x = 0; x < WS_EXT; x++)
-                last[y][x] = shade_at(&v, v.ox + x - WS_EXT, v.oy + y, y);
+                last[y][x] = shade_at(&v, ox + x - WS_EXT, v.oy + y, y);
             for (int x = 0; x < WS_EXT; x++)
-                last[y][WS_EXT + x] = shade_at(&v, v.ox + 160 + x, v.oy + y, y);
+                last[y][WS_EXT + x] = shade_at(&v, ox + 160 + x, v.oy + y, y);
+            if (script && (line_dx[y] || scroll_end[y].ticks))
+                scroll_edges(gb, y);
         }
     } else if (!shown) {
         memset(last, 0, sizeof last);
@@ -637,7 +716,7 @@ bool ws_fill(struct gb_s *gb, const uint8_t *rom, size_t rom_size, uint8_t frame
         memcpy(frame[y], last[y], WS_EXT);
         memcpy(frame[y] + WS_EXT + 160, last[y] + WS_EXT, WS_EXT);
     }
-    if (shown && want && (transition == TR_ACTIVE || transition == TR_BLACK)) {
+    if (shown && want && transition == TR_ACTIVE) {
         for (int r = 0; r < 18; r++) {          // rows the transition has filled at the edge: fill the side too
             int sy = r * 8 + 4;
             bool left = visible_tile(gb, 4, sy) == TRANSITION_TILE;
@@ -649,7 +728,7 @@ bool ws_fill(struct gb_s *gb, const uint8_t *rom, size_t rom_size, uint8_t frame
                     frame[y][WS_EXT + 160 + x] = tile_shade(gb, TRANSITION_TILE, snap.scx + 160 + x, y, y);
             }
         }
-    } else if (shown && want) {
+    } else if (shown && want && transition != TR_BLACK) {
         // rows a box spans edge to edge (text boxes): white both sides, so the
         // box reads as a band across the screen.  A box touching only one
         // edge (START menu, item list, save info) floats over the map, which
@@ -657,9 +736,10 @@ bool ws_fill(struct gb_s *gb, const uint8_t *rom, size_t rom_size, uint8_t frame
         bool white_row[18];
         for (int r = 0; r < 18; r++) {
             int sy = r * 8 + 4;
-            bool left = visible_tile(gb, 4, sy) != tile_at(&v, v.ox + 4, v.oy + sy);
-            bool right = visible_tile(gb, 155, sy) != tile_at(&v, v.ox + 155, v.oy + sy);
-            white_row[r] = left && right;
+            int ox = v.ox + line_dx[sy];
+            bool left = visible_tile(gb, 4, sy) != tile_at(&v, ox + 4, v.oy + sy);
+            bool right = visible_tile(gb, 155, sy) != tile_at(&v, ox + 155, v.oy + sy);
+            white_row[r] = left && right && !(script && line_dx[sy]);
             if (white_row[r])
                 for (int y = r * 8; y < r * 8 + 8; y++) {
                     memset(frame[y], 0, WS_EXT);
@@ -697,7 +777,9 @@ static bool row_black(const uint8_t *row) {
 bool ws_letterbox(const uint8_t frame[][WS_W], bool enable) {
     static bool on;
     static int in, out;
-    if (!enable) {
+    // A closing battle wipe can also have 32 black rows at each edge.
+    // Keep the map and its transition at the same scale.
+    if (!enable || shown || snap.in_battle) {
         on = false;
         in = out = 0;
         return false;

@@ -52,16 +52,25 @@ The sprites and recorded samples stay in flash in the combined build.
   sides are white, so the box's white runs across the whole screen while
   the map shows above and below. Boxes touching only one edge (the START
   menu, item list, save info) float over the map, which carries on beside
-  them. The sides use each line's own palette (fades change it
-  mid-frame), and while the game has the LCD off (loading a map) the last
-  frame stays up. Walking into a connected map, the game swaps in the new
+  them. The sides use each line's palette and horizontal scroll, so
+  one band can move while the rest of the map stays put. Some scripts
+  suspend sprite updates and use the video memory pointer to stream new
+  tiles while the camera stands still. For a repeated incoming edge
+  the renderer carries the tile pattern across the margin. If the game
+  replaces the moving band with a window of that same tile, the outgoing
+  strip continues for up to 35 pixels at one pixel per three drawn frames.
+  This last movement is an estimate confined to the margin.
+  While the game has the LCD off (loading a map) the last frame stays
+  up. Walking into a connected map, the game swaps in the new
   map's data mid-frame; for the frame or two that can't be predicted, the
   previous sides are reused, moved with the scroll. Letterboxed intro
   scenes zoom to the full width (rows 22–122, about 3.3 dots per pixel).
-  Battle transitions flash and wipe across the whole width. Full-screen
-  menus, battles and other non-map screens get white sides, as do other
-  games. People and objects outside the original view (which the game
-  stops drawing) are drawn from the game's object table, standing and
+  Battle transitions flash and wipe across the whole width at the map's
+  scale. During the final fade the sides follow background colour zero
+  on each scanline as the game replaces the map with battle graphics.
+  Full-screen menus, battles and other non-map screens get white sides,
+  as do other games. People and objects outside the original view (which
+  the game stops drawing) are drawn from the game's object table, standing and
   facing the way they last faced, wherever no box covers them. Sprites
   reaching past the edge are completed in the side columns.
   Yellow [reserves sprite slot 15 for Pikachu](https://github.com/pret/pokeyellow/blob/master/ram/wram.asm#L81-L130).

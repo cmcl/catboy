@@ -18,8 +18,8 @@ struct gb_s;
 // If this returns false, skip the widescreen callbacks.
 bool ws_supported(const uint8_t *rom, size_t rom_size);
 // call from the line callback for every line, with that line's pixels
-// (shade 0..3; line 0 may be redrawn): records the line's palettes, and at
-// line 0 latches scroll and map state for the frame being drawn and, on the
+// (shade 0..3; line 0 may be redrawn): records each line's palettes and
+// horizontal scroll. Line 0 latches the camera and map state and, on the
 // overworld, holds the scroll back a frame so it matches the sprites (see
 // widescreen.c)
 void ws_line(struct gb_s *gb, int ly, uint8_t *px);
